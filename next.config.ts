@@ -11,6 +11,9 @@ const nextConfig: NextConfig = {
   },
   output: "standalone",
   serverExternalPackages: ["@duckdb/node-api"],
+  outputFileTracingIncludes: {
+    "/*": ["./node_modules/.pnpm/@duckdb*/**/*"],
+  },
 };
 
 export default nextConfig;
