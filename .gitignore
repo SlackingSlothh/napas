@@ -19,6 +19,7 @@
 
 # production
 /build
+/data/*.duckdb*
 
 # misc
 .DS_Store
