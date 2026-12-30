@@ -16,6 +16,13 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+### Demo session configuration
+
+Copy `.env.example` to `.env.local`, set `DATABASE_URL` to a local PostgreSQL
+database, and provide a private random value for `SESSION_SECRET`. The demo
+session is isolated by a signed, HTTP-only cookie; use **Reset Data Demo** to
+restore only that browser session's synthetic projects.
+
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
