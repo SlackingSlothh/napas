@@ -118,8 +118,11 @@ export const projects = pgTable(
   ],
 );
 
-const projectFk = (name = "project_id") =>
-  uuid(name).references(() => projects.id, { onDelete: "cascade" });
+const projectFk = (
+  name = "project_id",
+  onDelete: "cascade" | "set null" = "cascade",
+) =>
+  uuid(name).references(() => projects.id, { onDelete });
 
 export const capacityAllocations = pgTable(
   "capacity_allocations",
@@ -155,7 +158,7 @@ export const agentRuns = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     sessionId: sessionFk(),
-    projectId: projectFk(), // null saat F1 belum membuat proyek
+    projectId: projectFk("project_id", "set null"), // null saat F1 belum membuat proyek
     workflow: workflow("workflow").notNull(),
     status: runStatus("status").notNull().default("RUNNING"),
     stepCount: integer("step_count").notNull().default(0),

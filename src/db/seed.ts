@@ -1,7 +1,13 @@
 // Semua data di file ini SINTETIS.
 import { eq } from "drizzle-orm";
 import type { Db } from "./index";
-import { auditLogs, capacityAllocations, projects, sessions } from "./schema";
+import {
+  auditLogs,
+  capacityAllocations,
+  hitlApprovals,
+  projects,
+  sessions,
+} from "./schema";
 import type { Profile, Wbs } from "./types";
 
 const DAY = 86_400_000;
@@ -41,6 +47,88 @@ export const SEED_PROJECTS = [
   },
 ] as const;
 
+type SessionTransaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+async function clearSessionData(tx: SessionTransaction, sessionId: string) {
+  await tx
+    .delete(capacityAllocations)
+    .where(eq(capacityAllocations.sessionId, sessionId));
+  await tx.delete(hitlApprovals).where(eq(hitlApprovals.sessionId, sessionId));
+  await tx.delete(auditLogs).where(eq(auditLogs.sessionId, sessionId));
+  await tx.delete(projects).where(eq(projects.sessionId, sessionId));
+}
+
+async function insertSeedProjects(
+  tx: SessionTransaction,
+  sessionId: string,
+  anchor: string,
+  now: Date,
+  auditAction: string,
+) {
+  for (const p of SEED_PROJECTS) {
+    const totalFee = p.hoursPerWeek * p.weeks * RAKA.targetRateIdr;
+    const wbs: Wbs = {
+      projectStartDate: anchor,
+      scheduleVersion: 1,
+      delayLog: [],
+      items: p.tasks.map(([title, hours], i) => ({
+        id: `t${i + 1}`,
+        title,
+        estimatedHours: hours,
+        delayHours: 0,
+        actualHours: null,
+        status: "NOT_STARTED",
+        completedAt: null,
+      })),
+    };
+
+    const [project] = await tx
+      .insert(projects)
+      .values({
+        sessionId,
+        name: p.name,
+        briefText: `Brief sintetis: ${p.name}`,
+        isSeed: true,
+        status: "ACTIVE",
+        hourlyRateIdr: RAKA.targetRateIdr,
+        totalFeeIdr: totalFee,
+        dpPercent: p.dpPercent,
+        dpAmountIdr: Math.round((totalFee * p.dpPercent) / 100),
+        dpPaidAt: now,
+        wbsJson: wbs,
+        sowVersion: 1,
+        sowMd: [
+          `# SOW v1: ${p.name}`,
+          "## Lingkup",
+          ...p.tasks.map(([title], i) => `${i + 1}. ${title}`),
+          "## Pengecualian",
+          "- Fitur di luar daftar lingkup",
+          "## Garansi",
+          "Perbaikan bug 14 hari kalender.",
+        ].join("\n"),
+      })
+      .returning({ id: projects.id });
+
+    await tx.insert(capacityAllocations).values(
+      Array.from({ length: p.weeks }, (_, i) => ({
+        sessionId,
+        projectId: project.id,
+        weekIndex: i + 1,
+        hours: p.hoursPerWeek,
+        holdType: "ACTIVE" as const,
+      })),
+    );
+  }
+
+  await tx.insert(auditLogs).values({
+    sessionId,
+    actor: "USER",
+    action: auditAction,
+    entityType: "session",
+    entityId: sessionId,
+  });
+}
+
 export async function seedSession(
   db: Db,
   sessionId: string,
@@ -49,77 +137,58 @@ export async function seedSession(
   const anchor = mondayWib(now);
 
   await db.transaction(async (tx) => {
-    // Hapus lalu isi ulang: aman diulang, sekaligus dipakai untuk Reset Data Demo
-    await tx.delete(sessions).where(eq(sessions.id, sessionId));
-    await tx.insert(sessions).values({
-      id: sessionId,
-      tokenSig,
-      anchorDate: anchor,
-      profile: RAKA,
-      expiresAt: new Date(now.getTime() + 7 * DAY),
-    });
+    const [existingSession] = await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .limit(1);
 
-    for (const p of SEED_PROJECTS) {
-      const totalFee = p.hoursPerWeek * p.weeks * RAKA.targetRateIdr;
-      const wbs: Wbs = {
-        projectStartDate: anchor,
-        scheduleVersion: 1,
-        delayLog: [],
-        items: p.tasks.map(([title, hours], i) => ({
-          id: `t${i + 1}`,
-          title,
-          estimatedHours: hours,
-          delayHours: 0,
-          actualHours: null,
-          status: "NOT_STARTED",
-          completedAt: null,
-        })),
-      };
-
-      const [project] = await tx
-        .insert(projects)
-        .values({
-          sessionId,
-          name: p.name,
-          briefText: `Brief sintetis: ${p.name}`,
-          isSeed: true,
-          status: "ACTIVE",
-          hourlyRateIdr: RAKA.targetRateIdr,
-          totalFeeIdr: totalFee,
-          dpPercent: p.dpPercent,
-          dpAmountIdr: Math.round((totalFee * p.dpPercent) / 100),
-          dpPaidAt: now,
-          wbsJson: wbs,
-          sowVersion: 1,
-          sowMd: [
-            `# SOW v1: ${p.name}`,
-            "## Lingkup",
-            ...p.tasks.map(([title], i) => `${i + 1}. ${title}`),
-            "## Pengecualian",
-            "- Fitur di luar daftar lingkup",
-            "## Garansi",
-            "Perbaikan bug 14 hari kalender.",
-          ].join("\n"),
+    if (existingSession) {
+      await clearSessionData(tx, sessionId);
+      await tx
+        .update(sessions)
+        .set({
+          tokenSig,
+          anchorDate: anchor,
+          profile: RAKA,
+          lastSeenAt: now,
+          expiresAt: new Date(now.getTime() + 7 * DAY),
         })
-        .returning({ id: projects.id });
-
-      await tx.insert(capacityAllocations).values(
-        Array.from({ length: p.weeks }, (_, i) => ({
-          sessionId,
-          projectId: project.id,
-          weekIndex: i + 1,
-          hours: p.hoursPerWeek,
-          holdType: "ACTIVE" as const,
-        })),
-      );
+        .where(eq(sessions.id, sessionId));
+    } else {
+      await tx.insert(sessions).values({
+        id: sessionId,
+        tokenSig,
+        anchorDate: anchor,
+        profile: RAKA,
+        lastSeenAt: now,
+        expiresAt: new Date(now.getTime() + 7 * DAY),
+      });
     }
 
-    await tx.insert(auditLogs).values({
-      sessionId,
-      actor: "USER",
-      action: "DEMO_SEEDED",
-      entityType: "session",
-      entityId: sessionId,
-    });
+    await insertSeedProjects(tx, sessionId, anchor, now, "DEMO_SEEDED");
+  });
+}
+
+export async function resetDemoSession(
+  db: Db,
+  sessionId: string,
+  now = new Date(),
+) {
+  const anchor = mondayWib(now);
+  await db.transaction(async (tx) => {
+    const [existingSession] = await tx
+      .select({ id: sessions.id })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .limit(1);
+    if (!existingSession) throw new Error("Demo session no longer exists");
+
+    await clearSessionData(tx, sessionId);
+    await tx
+      .update(sessions)
+      .set({ anchorDate: anchor })
+      .where(eq(sessions.id, sessionId));
+    await insertSeedProjects(tx, sessionId, anchor, now, "DEMO_RESET");
   });
 }
