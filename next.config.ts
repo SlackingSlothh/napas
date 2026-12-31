@@ -12,7 +12,10 @@ const nextConfig: NextConfig = {
   output: "standalone",
   serverExternalPackages: ["@duckdb/node-api"],
   outputFileTracingIncludes: {
-    "/*": ["./node_modules/.pnpm/@duckdb*/**/*"],
+    "/*": [
+      "./node_modules/.pnpm/@duckdb*/**/*",
+      "./data/benchmarks.fallback.json",
+    ],
   },
 };
 
